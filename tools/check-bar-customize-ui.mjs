@@ -335,6 +335,64 @@ try {
   assert.ok(topbarCheck.barRight <= topbarCheck.toolbarLeft + 1, `topbar pill (${topbarCheck.barRight}) must sit left of native toolbar (${topbarCheck.toolbarLeft})`);
   assert.ok(topbarCheck.barRight <= topbarCheck.titlebarRight + 1, 'topbar pill must stay inside conversation pane titlebar');
   await s.locator('#pulse-settings-close').click();
+
+  // #393: a stable screenshot can hide two bars moving before the same toolbar every frame.
+  await page.evaluate(() => {
+    const first = document.querySelector('.rounded-composer');
+    first.dataset.testid = 'agent-input-box';
+    const split = document.createElement('div');
+    split.style.display = 'flex';
+    first.replaceWith(split);
+    split.append(first, first.cloneNode(true));
+  });
+  const topbars = page.locator('.pane-titlebar > [data-ag-pulse-bar]');
+  const checkSharedTopbar = async count => {
+    await topbars.nth(count - 1).waitFor();
+    const shared = await page.evaluate(async () => {
+      const titlebar = document.querySelector('.pane-titlebar');
+      const toolbar = titlebar.querySelector('[data-testid="pane-titlebar-toolbar"]');
+      const bars = [...titlebar.querySelectorAll('[data-ag-pulse-bar]')];
+      let moves = 0;
+      const observer = new MutationObserver(records => {
+        for (const record of records) moves += [...record.removedNodes].filter(n => bars.includes(n)).length;
+      });
+      observer.observe(titlebar, { childList: true });
+      // Force another layout pass even if no other host changes occur.
+      window.dispatchEvent(new Event('resize'));
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+      observer.disconnect();
+      return {
+        moves,
+        count: bars.length,
+        fits: bars.every((bar, i) => {
+          const next = bars[i + 1] ?? toolbar;
+          const inner = bar.shadowRoot.querySelector('.bar');
+          return bar.nextElementSibling === next && inner.scrollWidth <= inner.clientWidth + 1 &&
+            bar.getBoundingClientRect().right <= next.getBoundingClientRect().left + 1;
+        }),
+      };
+    });
+    assert.equal(shared.moves, 0, 'shared topbar must not reinsert bars on every layout pass');
+    assert.equal(shared.count, count);
+    assert.ok(shared.fits, 'bars stay side by side before the native toolbar without clipping');
+  };
+  await checkSharedTopbar(2);
+  await page.evaluate(() => {
+    const first = document.querySelector('.rounded-composer');
+    first.parentElement.append(first.cloneNode(true));
+  });
+  await checkSharedTopbar(3);
+  // A real host control must still break the group and trigger a repair.
+  await page.evaluate(() => {
+    document.querySelector('[data-testid="pane-titlebar-toolbar"]').before(document.createElement('button'));
+  });
+  await page.waitForFunction(() => document.querySelector('.pane-titlebar > button + [data-ag-pulse-bar]'));
+  await checkSharedTopbar(3);
+  await page.evaluate(() => {
+    const first = document.querySelector('.rounded-composer');
+    first.parentElement.replaceWith(first);
+  });
+  await topbars.nth(1).waitFor({ state: 'detached' });
   await s.locator('[data-card=context]').click();
   await s.locator('#context-card').waitFor({ state: 'visible' });
   const dropBox = await s.locator('#context-card').boundingBox();
@@ -346,7 +404,7 @@ try {
   assert.equal(await page.evaluate(() => document.getElementById('ag-pulse-status-bar')?.parentElement?.className), 'actions');
 
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ barCustomizeUi: true, reorder: true, labelModes: true, keepOneGuard: true, footerMigration: true, reset: true, quotaMountToggle: true, cacheHitQuickSync: true, nativeTopbarMount: true, pageErrors: [] }));
+  console.log(JSON.stringify({ barCustomizeUi: true, reorder: true, labelModes: true, keepOneGuard: true, footerMigration: true, reset: true, quotaMountToggle: true, cacheHitQuickSync: true, nativeTopbarMount: true, sharedTopbar: true, pageErrors: [] }));
 } finally {
   await browser.close();
   server.closeAllConnections?.();

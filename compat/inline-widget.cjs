@@ -794,6 +794,15 @@ module.exports = function installAgPulseInlineWidget() {
     }
     return {parent:document.body,anchor:null,mode:'fixed'};
   }
+  // Split composers can share one toolbar. Only the last bar directly precedes
+  // it, so treating every other bar as displaced would remount them every frame.
+  function titlebarGroup(bar){
+    const peer=el=>el?.matches('[data-ag-pulse-bar][data-topbar-mode="titlebar"]');
+    let count=1,anchor=bar.nextElementSibling;
+    while(peer(anchor)){count++;anchor=anchor.nextElementSibling;}
+    for(let prev=bar.previousElementSibling;peer(prev);prev=prev.previousElementSibling)count++;
+    return {anchor,count};
+  }
   function applyPlacementStyle(placement,topbarMode='fixed'){
     if(!node)return;
     const mode=typeof placement==='boolean'?(placement?'footer':'inline'):placement;
@@ -1122,8 +1131,9 @@ module.exports = function installAgPulseInlineWidget() {
         setClasses(['minimal','icons-only'],'minimal');
       }else if(bar){
         const titlebarW=node.dataset.topbarMode==='titlebar'&&node.parentElement?node.parentElement.getBoundingClientRect().width:0;
-        const toolbarW=node.dataset.topbarMode==='titlebar'?(node.nextElementSibling?.getBoundingClientRect().width||80):0;
-        const maxAllowed=titlebarW>0?Math.max(120,titlebarW-toolbarW-140):Infinity;
+        const group=titlebarW>0?titlebarGroup(node):null;
+        const toolbarW=group?.anchor?.getBoundingClientRect().width||80;
+        const maxAllowed=group?Math.max(120,(titlebarW-toolbarW-140)/group.count):Infinity;
         const tiers=[
           {name:'full',classes:[]},
           {name:'compact-text',classes:['compact-text']},
@@ -1856,7 +1866,7 @@ module.exports = function installAgPulseInlineWidget() {
     const leftMountedOk=wantLeft?(leftNode?.isConnected&&leftNode.parentElement===row&&leftNode===row.firstElementChild&&node?.dataset.quotaLeft==='true'):(!leftNode?.isConnected&&!node?.dataset.quotaLeft);
     const sameMount=leftMountedOk&&(targetPlacement==='topbar'
       ?(tb.mode==='titlebar'
-        ?(node?.isConnected&&node.parentElement===targetParent&&node.nextElementSibling===targetAnchor&&node.dataset.placement==='topbar'&&node.dataset.topbarMode==='titlebar')
+        ?(node?.isConnected&&node.parentElement===targetParent&&node.dataset.placement==='topbar'&&node.dataset.topbarMode==='titlebar'&&titlebarGroup(node).anchor===targetAnchor)
         :(node?.isConnected&&node.parentElement===document.body&&node.dataset.placement==='topbar'&&node.dataset.topbarMode==='fixed'))
       :(node?.isConnected&&node.parentElement===targetParent&&node.previousElementSibling===targetAnchor&&node.dataset.placement===targetPlacement));
     if(node&&node.dataset.scope!==found.kind)node.dataset.scope=found.kind;
